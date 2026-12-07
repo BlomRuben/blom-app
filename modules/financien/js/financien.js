@@ -7,11 +7,12 @@
 //  en tekent alle schermen opnieuw.
 //
 //  data = {
-//    accounts:     [{ id, name, iban, startBalance }]
-//    categories:   [{ id, name, kind: 'uit'|'in'|'overboeking', budget }]
+//    accounts:     [{ id, name, iban, startBalance, type, annualReturn, receivesSurplus }]
+//    categories:   [{ id, name, kind: 'uit'|'in'|'overboeking', budget, group, fixed, accountId }]
 //    rules:        [{ id, text, categoryId }]
 //    transactions: [{ id, accountId, date, amount, counterparty, counterIban,
 //                     description, categoryId, note }]
+//    ...plus manual, plans, payslips, snapshots, goals en settings (zie model.js)
 //  }
 //  Een uitgave heeft een negatief bedrag, een inkomst een positief.
 // ============================================================
@@ -61,27 +62,19 @@ function kindOf(tx) {
   return getCategory(tx.categoryId)?.kind ?? (tx.amount < 0 ? 'uit' : 'in');
 }
 
-// Inkomsten en uitgaven (beide positief); eigen overboekingen tellen niet mee
-function totals(list) {
-  let income = 0;
-  let expense = 0;
-  for (const tx of list) {
-    const kind = kindOf(tx);
-    if (kind === 'in') income += tx.amount;
-    if (kind === 'uit') expense -= tx.amount;
-  }
-  return { income, expense, result: income - expense };
-}
-
 function inMonth(month) { return data.transactions.filter(t => monthOf(t.date) === month); }
 
+// Maanden met werkelijke gegevens (transacties of handmatig), plus deze maand; nieuwste eerst
 function months() {
-  const set = new Set(data.transactions.map(t => monthOf(t.date)));
+  const set = new Set([...data.transactions.map(t => monthOf(t.date)), ...Object.keys(data.manual)]);
   set.add(today().slice(0, 7));
-  return [...set].sort().reverse();
+  return [...set].filter(m => m <= today().slice(0, 7)).sort().reverse();
 }
 
+// Stand van een rekening nu: ingevoerde standen, transacties en de prognose samen (zie model.js)
 function balance(account) {
+  const now = projection().byMonth.get(currentMonth());
+  if (now && account.id in now.perAccount) return now.perAccount[account.id];
   return (account.startBalance || 0) + sum(data.transactions.filter(t => t.accountId === account.id), t => t.amount);
 }
 
@@ -105,9 +98,9 @@ function categoryOptions(selected, { empty = '— geen categorie —' } = {}) {
 // ---------- Standaardgegevens ----------
 
 function defaultData() {
-  const cat = (name, kind, budget = null) => ({ id: uid(), name, kind, budget });
+  const cat = (name, kind, budget = null) => ({ id: uid(), name, kind, budget, group: '', fixed: false, accountId: null });
   return {
-    accounts: [{ id: uid(), name: 'Betaalrekening', iban: '', startBalance: 0 }],
+    accounts: [{ id: uid(), name: 'Betaalrekening', iban: '', startBalance: 0, type: 'betaal', annualReturn: 0, receivesSurplus: true }],
     categories: [
       cat('Boodschappen', 'uit'), cat('Wonen', 'uit'), cat('Energie en water', 'uit'), cat('Verzekeringen', 'uit'),
       cat('Abonnementen', 'uit'), cat('Vervoer', 'uit'), cat('Uit eten en afhalen', 'uit'), cat('Kleding', 'uit'),
@@ -117,7 +110,19 @@ function defaultData() {
     ],
     rules: [],
     transactions: [],
+    manual: {}, plans: {}, payslips: {}, snapshots: {}, goals: [], settings: {},
   };
+}
+
+const ACCOUNT_TYPES = { betaal: 'Betaalrekening', spaar: 'Spaarrekening', belegging: 'Beleggingen', crypto: 'Crypto' };
+
+// Een object met bedragen per sleutel, alleen geldige getallen
+function numberMap(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj && typeof obj === 'object' ? obj : {})) {
+    if (Number.isFinite(Number(v))) out[k] = Number(v);
+  }
+  return out;
 }
 
 // Zorgt dat ingelezen gegevens (ook uit een back-up) altijd de juiste vorm hebben
@@ -125,9 +130,25 @@ function normalize(d) {
   if (!d || !['accounts', 'categories', 'rules', 'transactions'].every(k => Array.isArray(d[k]))) {
     throw new Error('Dit is geen geldig financiën-bestand.');
   }
+  const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   return {
-    accounts: d.accounts.map(a => ({ id: a.id, name: a.name || 'Rekening', iban: a.iban || '', startBalance: Number(a.startBalance) || 0 })),
-    categories: d.categories.map(c => ({ id: c.id, name: c.name || 'Categorie', kind: KIND_LABELS[c.kind] ? c.kind : 'uit', budget: num(c.budget) })),
+    accounts: d.accounts.map(a => ({
+      id: a.id, name: a.name || 'Rekening', iban: a.iban || '', startBalance: Number(a.startBalance) || 0,
+      type: ACCOUNT_TYPES[a.type] ? a.type : 'betaal', annualReturn: Number(a.annualReturn) || 0, receivesSurplus: !!a.receivesSurplus,
+    })),
+    categories: d.categories.map(c => ({
+      id: c.id, name: c.name || 'Categorie', kind: KIND_LABELS[c.kind] ? c.kind : 'uit', budget: num(c.budget),
+      group: c.group || '', fixed: !!c.fixed, accountId: c.accountId || null,
+    })),
+    manual: Object.fromEntries(Object.entries(obj(d.manual)).map(([m, v]) => [m, numberMap(v)])),
+    plans: Object.fromEntries(Object.entries(obj(d.plans)).map(([y, cats]) => [y, Object.fromEntries(
+      Object.entries(obj(cats)).filter(([, arr]) => Array.isArray(arr)).map(([id, arr]) =>
+        [id, Array.from({ length: 12 }, (_, i) => Number(arr[i]) || 0)]))])),
+    payslips: Object.fromEntries(Object.entries(obj(d.payslips)).map(([m, p]) => [m, numberMap(p)])),
+    snapshots: Object.fromEntries(Object.entries(obj(d.snapshots)).map(([id, s]) => [id, numberMap(s)])),
+    goals: (Array.isArray(d.goals) ? d.goals : []).filter(g => Number(g.amount) > 0)
+      .map(g => ({ id: g.id || uid(), name: g.name || 'Doel', amount: Number(g.amount) })),
+    settings: { ...obj(d.settings) },
     rules: d.rules.map(r => ({ id: r.id, text: r.text || '', categoryId: r.categoryId })),
     transactions: d.transactions
       .filter(t => t && typeof t.date === 'string' && Number.isFinite(Number(t.amount)))
@@ -213,7 +234,7 @@ function monthSelect(id, selected) {
 
 function renderOverview() {
   const el = $('#tab-overzicht');
-  if (!data.transactions.length) {
+  if (!data.transactions.length && !Object.keys(data.manual).length) {
     el.innerHTML = `
       <div class="empty-state card">
         <h2>Welkom bij je financiën 💶</h2>
@@ -228,33 +249,37 @@ function renderOverview() {
     return;
   }
   const all = months();
-  if (!all.includes(overviewMonth)) overviewMonth = all.find(m => inMonth(m).length) || all[0];
+  if (!all.includes(overviewMonth)) overviewMonth = all.find(m => isActual(m)) || all[0];
   const list = inMonth(overviewMonth);
-  const t = totals(list);
-  const total = sum(data.accounts, balance);
+  const s = monthSummary(overviewMonth);
+  const total = wealthAt(currentMonth());
   const uncategorized = list.filter(tx => !getCategory(tx.categoryId)).length;
 
   // Uitgaven per categorie (één reeks, één kleur; het bedrag staat erbij)
   const perCategory = new Map();
-  for (const tx of list) {
-    if (kindOf(tx) !== 'uit') continue;
-    const name = getCategory(tx.categoryId)?.name ?? 'Zonder categorie';
-    perCategory.set(name, (perCategory.get(name) || 0) - tx.amount);
+  for (const [id, amount] of amountsFor(overviewMonth)) {
+    const c = getCategory(id);
+    if ((c?.kind ?? (id === UNCAT_IN ? 'in' : 'uit')) !== 'uit') continue;
+    const name = c?.name ?? 'Zonder categorie';
+    perCategory.set(name, (perCategory.get(name) || 0) - amount);
   }
   const bars = [...perCategory].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
   const maxBar = Math.max(...bars.map(([, n]) => n), 1);
+  const t = { expense: s.expense };
 
   // Laatste 12 maanden
   const last12 = all.slice(0, 12);
   const biggest = list.filter(tx => kindOf(tx) === 'uit' && tx.amount < 0).sort((a, b) => a.amount - b.amount).slice(0, 5);
+  const sourceNote = s.source === 'handmatig' ? 'handmatig / uit Excel' : s.source === 'bank' ? 'uit je bankafschrift' : 'geen gegevens';
 
   el.innerHTML = `
-    <div class="toolbar"><h2 class="grow">${esc(monthLabel(overviewMonth))}</h2>${monthSelect('ov-month', overviewMonth)}</div>
+    <div class="toolbar"><h2 class="grow">${esc(monthLabel(overviewMonth))} <small class="inline-small">${esc(sourceNote)}</small></h2>${monthSelect('ov-month', overviewMonth)}</div>
     <div class="tiles">
-      ${tile('Saldo nu', money(total), `${data.accounts.length} rekening(en)`)}
-      ${tile('Inkomsten', signed(t.income), 'deze maand')}
-      ${tile('Uitgaven', signed(-t.expense), 'deze maand')}
-      ${tile('Over', signed(t.result), t.result >= 0 ? 'inkomsten min uitgaven' : 'meer uitgegeven dan binnengekomen')}
+      ${tile('Vermogen nu', money(total), `${data.accounts.length} rekening(en)`)}
+      ${tile('Inkomsten', signed(s.income), 'deze maand')}
+      ${tile('Uitgaven', signed(-s.expense), `vast ${money(s.fixed)} · extra ${money(s.variable)}`)}
+      ${tile('Gespaard en belegd', money(s.invest), 'deze maand')}
+      ${tile('Over houden', signed(s.over), s.over >= 0 ? 'na uitgaven, sparen en beleggen' : 'meer uitgegeven dan binnengekomen')}
       ${tile('Zonder categorie', uncategorized, uncategorized ? 'klik om in te delen' : 'alles is ingedeeld',
              uncategorized ? 'data-action="show-uncategorized"' : '')}
     </div>
@@ -284,10 +309,10 @@ function renderOverview() {
     </div>
     <h3 class="section-title">Per maand</h3>
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Maand</th><th class="num">Inkomsten</th><th class="num">Uitgaven</th><th class="num">Over</th></tr></thead>
-      <tbody>${last12.map(m => { const x = totals(inMonth(m)); return `
+      <thead><tr><th>Maand</th><th class="num">Inkomsten</th><th class="num">Uitgaven</th><th class="num">Gespaard en belegd</th><th class="num">Over houden</th></tr></thead>
+      <tbody>${last12.map(m => { const x = monthSummary(m); return `
         <tr class="clickable" data-month="${m}"><td>${esc(monthLabel(m))}</td><td class="num">${signed(x.income)}</td>
-          <td class="num">${signed(-x.expense)}</td><td class="num">${signed(x.result)}</td></tr>`; }).join('')}
+          <td class="num">${signed(-x.expense)}</td><td class="num">${money(x.invest)}</td><td class="num">${signed(x.over)}</td></tr>`; }).join('')}
       </tbody>
     </table></div>`;
 }
@@ -427,25 +452,27 @@ function renderBudget() {
   $('#budget-month').innerHTML = all.map(m => `<option value="${m}">${esc(monthLabel(m))}</option>`).join('');
   $('#budget-month').value = budgetMonth;
 
-  const list = inMonth(budgetMonth);
-  // "|| 0" voorkomt "-0,00" als er niets is uitgegeven
-  const spentOn = c => -sum(list.filter(t => t.categoryId === c.id), t => t.amount) || 0;
-  const withBudget = data.categories.filter(c => c.kind === 'uit' && c.budget > 0);
+  // Het budget is de planning van die maand (tabblad Jaar), anders het vaste budget van de categorie.
+  // "|| 0" voorkomt "-0,00" als er niets is uitgegeven of gepland.
+  const actual = actualByCategory(budgetMonth);
+  const spentOn = c => -(actual?.get(c.id) || 0) || 0;
+  const budgetOf = c => -planAmount(budgetMonth, c.id) || 0;
+  const withBudget = data.categories.filter(c => c.kind === 'uit' && budgetOf(c) > 0);
   const withoutBudget = data.categories
-    .filter(c => c.kind === 'uit' && !(c.budget > 0))
+    .filter(c => c.kind === 'uit' && !(budgetOf(c) > 0))
     .map(c => ({ c, spent: spentOn(c) }))
     .filter(x => x.spent > 0.004)
     .sort((a, b) => b.spent - a.spent);
 
   if (!withBudget.length) {
     $('#budget-view').innerHTML = `<div class="empty-state card"><h2>Nog geen budgetten</h2>
-      <p>Geef categorieën een budget per maand onder Instellingen → Categorieën en budgetten.
-        Hier zie je dan hoeveel je er nog van over hebt.</p>
-      <div class="row"><button class="primary" data-action="goto-settings">Naar Instellingen</button></div></div>`;
+      <p>Vul onder Jaar → Planning bewerken in wat je per maand verwacht uit te geven, of geef een categorie een
+        vast budget onder Instellingen. Hier zie je dan hoeveel je er nog van over hebt.</p>
+      <div class="row"><button class="primary" data-action="goto-year-plan">Planning bewerken</button></div></div>`;
     return;
   }
 
-  const totalBudget = sum(withBudget, c => c.budget);
+  const totalBudget = sum(withBudget, budgetOf);
   const totalSpent = sum(withBudget, spentOn);
   $('#budget-view').innerHTML = `
     <div class="tiles">
@@ -457,13 +484,14 @@ function renderBudget() {
     <div class="card">
       ${withBudget.map(c => {
         const spent = spentOn(c);
-        const over = spent > c.budget;
+        const budget = budgetOf(c);
+        const over = spent > budget;
         return `
-        <div class="budget-row" title="${esc(c.name)}: ${esc(money(spent))} van ${esc(money(c.budget))}">
+        <div class="budget-row" title="${esc(c.name)}: ${esc(money(spent))} van ${esc(money(budget))}">
           <span class="budget-name">${esc(c.name)}</span>
-          <div class="budget-track"><div class="budget-fill ${over ? 'over' : ''}" style="width:${Math.min(100, Math.max(0, spent / c.budget * 100))}%"></div></div>
-          <span class="budget-nums">${esc(money(spent))} van ${esc(money(c.budget))}
-            <small>${over ? `<span class="over-label">⚠ ${esc(money(spent - c.budget))} over budget</span>` : `nog ${esc(money(c.budget - spent))}`}</small></span>
+          <div class="budget-track"><div class="budget-fill ${over ? 'over' : ''}" style="width:${Math.min(100, Math.max(0, spent / budget * 100))}%"></div></div>
+          <span class="budget-nums">${esc(money(spent))} van ${esc(money(budget))}
+            <small>${over ? `<span class="over-label">⚠ ${esc(money(spent - budget))} over budget</span>` : `nog ${esc(money(budget - spent))}`}</small></span>
         </div>`;
       }).join('')}
     </div>
@@ -633,7 +661,8 @@ function doImport() {
 
 function renderSettings() {
   $('#account-list').innerHTML = data.accounts.length ? `<ul class="list-plain">${data.accounts.map(a => `
-    <li data-edit-account="${a.id}"><span class="grow">${esc(a.name)}<small>${esc(a.iban || 'geen IBAN')}</small></span>
+    <li data-edit-account="${a.id}"><span class="grow">${esc(a.name)}<small>${esc(ACCOUNT_TYPES[a.type])}${a.iban ? ` · ${esc(a.iban)}` : ''}${
+      a.annualReturn ? ` · ${String(a.annualReturn).replace('.', ',')}% per jaar` : ''}${a.receivesSurplus ? ' · krijgt wat over blijft' : ''}</small></span>
       <strong>${money(balance(a))}</strong></li>`).join('')}</ul>` : '<p class="muted">Nog geen rekeningen.</p>';
 
   $('#rule-list').innerHTML = data.rules.length ? `<ul class="list-plain">${data.rules.map(r => `
@@ -641,20 +670,31 @@ function renderSettings() {
       <span class="badge accent">${esc(getCategory(r.categoryId)?.name ?? '(categorie verwijderd)')}</span></li>`).join('')}</ul>`
     : '<p class="muted small">Nog geen regels.</p>';
 
-  const thisMonth = inMonth(today().slice(0, 7));
+  $('#goal-list').innerHTML = data.goals.length ? `<ul class="list-plain">${data.goals.map(g => `
+    <li data-edit-goal="${g.id}"><span class="grow">${esc(g.name)}</span><strong>${money(g.amount)}</strong></li>`).join('')}</ul>`
+    : '<p class="muted small">Nog geen doelen.</p>';
+
+  const groups = [...new Set(data.categories.map(c => c.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  $('#dl-groups').innerHTML = groups.map(g => `<option value="${esc(g)}">`).join('');
+
+  const now = currentMonth();
   $('#category-list').innerHTML = `
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Naam</th><th>Soort</th><th class="num">Budget per maand</th><th class="num">Deze maand</th></tr></thead>
+      <thead><tr><th>Naam</th><th>Groep</th><th>Soort</th><th class="num">Planning deze maand</th><th class="num">Deze maand</th></tr></thead>
       <tbody>${Object.keys(KIND_LABELS).flatMap(kind => data.categories.filter(c => c.kind === kind)
-        .sort((a, b) => a.name.localeCompare(b.name)).map(c => `
+        .sort((a, b) => (a.group || '').localeCompare(b.group || '') || a.name.localeCompare(b.name)).map(c => `
         <tr class="clickable" data-edit-category="${c.id}">
-          <td>${esc(c.name)}</td><td>${esc(KIND_LABELS[c.kind])}</td>
-          <td class="num">${c.budget > 0 ? money(c.budget) : '–'}</td>
-          <td class="num">${signed(sum(thisMonth.filter(t => t.categoryId === c.id), t => t.amount))}</td>
+          <td>${esc(c.name)}</td><td>${esc(c.group || '–')}</td>
+          <td>${esc(KIND_LABELS[c.kind])}${c.kind === 'uit' ? (c.fixed ? ' · vast' : ' · extra') : ''}${
+            c.kind === 'overboeking' && getAccount(c.accountId) ? ` → ${esc(getAccount(c.accountId).name)}` : ''}</td>
+          <td class="num">${planAmount(now, c.id) ? signed(planAmount(now, c.id)) : '–'}</td>
+          <td class="num">${signed(actualByCategory(now)?.get(c.id) || 0)}</td>
         </tr>`)).join('')}
       </tbody>
     </table></div>`;
 }
+
+let accountSnapshots = {};   // standen in het geopende rekeningvenster (pas bewaard bij Opslaan)
 
 function openAccountForm(account = null) {
   editingAccountId = account?.id ?? null;
@@ -664,16 +704,49 @@ function openAccountForm(account = null) {
   f.name.value = account?.name ?? '';
   f.iban.value = account?.iban ?? '';
   f.startBalance.value = account?.startBalance ?? 0;
+  f.type.value = account?.type ?? 'betaal';
+  f.annualReturn.value = account?.annualReturn || '';
+  f.receivesSurplus.checked = !!account?.receivesSurplus;
+  accountSnapshots = { ...(account ? data.snapshots[account.id] : {}) };
+  $('#snapshot-month').value = currentMonth();
+  $('#snapshot-value').value = '';
+  renderSnapshotList();
   $('#btn-delete-account').hidden = !account;
   $('#dlg-account').showModal();
+}
+
+function renderSnapshotList() {
+  const entries = Object.entries(accountSnapshots).sort((a, b) => b[0].localeCompare(a[0]));
+  $('#snapshot-list').innerHTML = entries.length ? `<ul class="mini snapshot-items">${entries.slice(0, 24).map(([m, v]) => `
+    <li><span class="grow">${esc(monthLabel(m))}</span><strong>${money(v)}</strong>
+      <button type="button" class="link-button" data-remove-snapshot="${m}" aria-label="Stand van ${esc(monthLabel(m))} verwijderen">✕</button></li>`).join('')}</ul>
+    ${entries.length > 24 ? `<p class="muted small">en nog ${entries.length - 24} oudere standen</p>` : ''}`
+    : '<p class="muted small">Nog geen standen ingevoerd.</p>';
+}
+
+function addSnapshot() {
+  const m = $('#snapshot-month').value;
+  const v = BankImport.parseAmount($('#snapshot-value').value);
+  if (!/^\d{4}-\d{2}$/.test(m) || v == null) return alert('Kies een maand en vul een bedrag in.');
+  accountSnapshots[m] = v;
+  $('#snapshot-value').value = '';
+  renderSnapshotList();
 }
 
 function onAccountSubmit(e) {
   e.preventDefault();
   const f = e.target.elements;
-  const values = { name: f.name.value.trim(), iban: f.iban.value.replace(/\s/g, '').toUpperCase(), startBalance: num(f.startBalance.value) || 0 };
-  if (editingAccountId) Object.assign(getAccount(editingAccountId), values);
-  else data.accounts.push({ id: uid(), ...values });
+  const values = {
+    name: f.name.value.trim(), iban: f.iban.value.replace(/\s/g, '').toUpperCase(), startBalance: num(f.startBalance.value) || 0,
+    type: f.type.value, annualReturn: num(f.annualReturn.value) || 0, receivesSurplus: f.receivesSurplus.checked,
+  };
+  let id = editingAccountId;
+  if (id) Object.assign(getAccount(id), values);
+  else data.accounts.push({ id: id = uid(), ...values });
+  // Maar één rekening krijgt wat er over blijft
+  if (values.receivesSurplus) data.accounts.forEach(a => { if (a.id !== id) a.receivesSurplus = false; });
+  if (Object.keys(accountSnapshots).length) data.snapshots[id] = accountSnapshots;
+  else delete data.snapshots[id];
   $('#dlg-account').close();
   commit();
 }
@@ -685,8 +758,16 @@ function deleteAccount() {
   if (!confirm(`Rekening “${account.name}” verwijderen?` + (count ? ` De ${count} transactie(s) van deze rekening worden ook verwijderd.` : ''))) return;
   data.transactions = data.transactions.filter(t => t.accountId !== account.id);
   data.accounts = data.accounts.filter(a => a !== account);
+  delete data.snapshots[account.id];
+  data.categories.forEach(c => { if (c.accountId === account.id) c.accountId = null; });
   $('#dlg-account').close();
   commit();
+}
+
+function updateCategoryFormKind() {
+  const kind = $('#form-category').elements.kind.value;
+  $('#category-fixed-label').hidden = kind !== 'uit';
+  $('#category-account-label').hidden = kind !== 'overboeking';
 }
 
 function openCategoryForm(category = null) {
@@ -696,7 +777,13 @@ function openCategoryForm(category = null) {
   $('#category-form-title').textContent = category ? 'Categorie bewerken' : 'Categorie toevoegen';
   f.name.value = category?.name ?? '';
   f.kind.value = category?.kind ?? 'uit';
+  f.group.value = category?.group ?? '';
+  f.fixed.checked = !!category?.fixed;
+  f.accountId.innerHTML = `<option value="">— geen —</option>` +
+    data.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+  f.accountId.value = category?.accountId ?? '';
   f.budget.value = category?.budget ?? '';
+  updateCategoryFormKind();
   $('#btn-delete-category').hidden = !category;
   $('#dlg-category').showModal();
 }
@@ -704,7 +791,10 @@ function openCategoryForm(category = null) {
 function onCategorySubmit(e) {
   e.preventDefault();
   const f = e.target.elements;
-  const values = { name: f.name.value.trim(), kind: f.kind.value, budget: num(f.budget.value) };
+  const values = {
+    name: f.name.value.trim(), kind: f.kind.value, budget: num(f.budget.value), group: f.group.value.trim(),
+    fixed: f.kind.value === 'uit' && f.fixed.checked, accountId: f.kind.value === 'overboeking' ? f.accountId.value || null : null,
+  };
   if (editingCategoryId) Object.assign(getCategory(editingCategoryId), values);
   else data.categories.push({ id: uid(), ...values });
   $('#dlg-category').close();
@@ -716,11 +806,48 @@ function deleteCategory() {
   const count = data.transactions.filter(t => t.categoryId === category.id).length;
   if (!confirm(`Categorie “${category.name}” verwijderen?` +
                (count ? ` ${count} transactie(s) staan daarna zonder categorie.` : '') +
-               ' Regels voor deze categorie worden ook verwijderd.')) return;
+               ' Regels, handmatige bedragen en de planning van deze categorie worden ook verwijderd.')) return;
   data.transactions.forEach(t => { if (t.categoryId === category.id) t.categoryId = null; });
   data.rules = data.rules.filter(r => r.categoryId !== category.id);
+  for (const m of Object.keys(data.manual)) {
+    delete data.manual[m][category.id];
+    if (!Object.keys(data.manual[m]).length) delete data.manual[m];
+  }
+  for (const y of Object.keys(data.plans)) delete data.plans[y][category.id];
   data.categories = data.categories.filter(c => c !== category);
   $('#dlg-category').close();
+  commit();
+}
+
+// ---------- Doelen ----------
+
+let editingGoalId = null;
+
+function openGoalForm(goal = null) {
+  editingGoalId = goal?.id ?? null;
+  const f = $('#form-goal').elements;
+  $('#form-goal').reset();
+  $('#goal-form-title').textContent = goal ? 'Doel bewerken' : 'Doel toevoegen';
+  f.name.value = goal?.name ?? '';
+  f.amount.value = goal?.amount ?? '';
+  $('#btn-delete-goal').hidden = !goal;
+  $('#dlg-goal').showModal();
+}
+
+function onGoalSubmit(e) {
+  e.preventDefault();
+  const f = e.target.elements;
+  const values = { name: f.name.value.trim(), amount: num(f.amount.value) || 0 };
+  if (editingGoalId) Object.assign(data.goals.find(g => g.id === editingGoalId), values);
+  else data.goals.push({ id: uid(), ...values });
+  $('#dlg-goal').close();
+  commit();
+}
+
+function deleteGoal() {
+  if (!confirm('Dit doel verwijderen?')) return;
+  data.goals = data.goals.filter(g => g.id !== editingGoalId);
+  $('#dlg-goal').close();
   commit();
 }
 
@@ -846,7 +973,11 @@ function loadSample() {
 // ---------- Alles tekenen ----------
 
 function renderAll() {
+  invalidateModel();
   renderOverview();
+  renderYear();
+  renderMultiYear();
+  renderPayslips();
   renderFilterOptions();
   renderTransactions();
   renderBudget();
@@ -881,6 +1012,10 @@ function onDocumentClick(e) {
       case 'goto-import':      return showTab('importeren');
       case 'goto-settings':    return showTab('instellingen');
       case 'goto-overview':    return showTab('overzicht');
+      case 'goto-year-plan':   yearPlanMode = true; renderYear(); return showTab('jaar');
+      case 'toggle-plan':      yearPlanMode = !yearPlanMode; return renderYear();
+      case 'copy-plan':        return copyPlanFromPreviousYear();
+      case 'add-goal':         return openGoalForm();
       case 'show-uncategorized':     return showUncategorized(overviewMonth);
       case 'show-uncategorized-all': return showUncategorized('');
       case 'do-import':        return doImport();
@@ -892,7 +1027,19 @@ function onDocumentClick(e) {
     }
     return;
   }
-  if (e.target.closest('select')) return;   // een keuzelijst in een rij opent geen venster
+  if (e.target.closest('select, input')) return;   // een keuzelijst of invoerveld in een rij opent geen venster
+  const fill = e.target.closest('[data-fill-cat]');
+  if (fill) return onFillPlan(fill.dataset.fillCat);
+  const cell = e.target.closest('[data-cell-cat]');
+  if (cell) return openCell(cell.dataset.cellCat, cell.dataset.cellMonth);
+  const year = e.target.closest('[data-goto-year]');
+  if (year) { yearViewYear = Number(year.dataset.gotoYear); yearPlanMode = false; renderYear(); showTab('jaar'); window.scrollTo(0, 0); return; }
+  const payslip = e.target.closest('[data-payslip]');
+  if (payslip) return openPayslip(payslip.dataset.payslip);
+  const snapshot = e.target.closest('[data-remove-snapshot]');
+  if (snapshot) { delete accountSnapshots[snapshot.dataset.removeSnapshot]; return renderSnapshotList(); }
+  const goal = e.target.closest('[data-edit-goal]');
+  if (goal) return openGoalForm(data.goals.find(g => g.id === goal.dataset.editGoal));
   const tx = e.target.closest('[data-tx]');
   if (tx) return openTxForm(getTx(tx.dataset.tx));
   const month = e.target.closest('[data-month]');
@@ -909,6 +1056,11 @@ function onDocumentClick(e) {
 function onDocumentChange(e) {
   if (e.target.id === 'ov-month') { overviewMonth = e.target.value; renderOverview(); return; }
   if (e.target.id === 'budget-month') { budgetMonth = e.target.value; renderBudget(); return; }
+  if (e.target.id === 'year-select') { yearViewYear = Number(e.target.value); renderYear(); return; }
+  if (e.target.id === 'year-show-empty') { yearShowEmpty = e.target.checked; renderYear(); return; }
+  if (e.target.id === 'payslip-year') { payslipYear = Number(e.target.value); renderPayslips(); return; }
+  if (e.target.id === 'payslip-salary-cat') { data.settings.salaryCategoryId = e.target.value; commit(); return; }
+  if (e.target.matches('.plan-input')) return onPlanInput(e);
   if (e.target.dataset.txCat) {
     const tx = getTx(e.target.dataset.txCat);
     tx.categoryId = e.target.value || null;
@@ -930,6 +1082,14 @@ async function init() {
   $('#btn-delete-category').addEventListener('click', deleteCategory);
   $('#form-rule').addEventListener('submit', onRuleSubmit);
   $('#btn-delete-rule').addEventListener('click', deleteRule);
+  $('#form-category').elements.kind.addEventListener('change', updateCategoryFormKind);
+  $('#btn-add-snapshot').addEventListener('click', addSnapshot);
+  $('#form-goal').addEventListener('submit', onGoalSubmit);
+  $('#btn-delete-goal').addEventListener('click', deleteGoal);
+  $('#cell-save').addEventListener('click', saveCell);
+  $('#form-payslip').addEventListener('submit', onPayslipSubmit);
+  $('#form-payslip').addEventListener('input', updatePayslipSuggestion);
+  $('#btn-delete-payslip').addEventListener('click', deletePayslip);
   $('#import-file').addEventListener('change', onImportFile);
   $('#import-account').addEventListener('change', () => { if (importState) renderImportPreview(); });
   $('#import-mapping').addEventListener('change', onMappingChange);
@@ -939,7 +1099,7 @@ async function init() {
   });
   // Klikbare tegel ook met het toetsenbord
   document.addEventListener('keydown', e => {
-    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.tile[data-action]')) { e.preventDefault(); e.target.click(); }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.tile[data-action], [data-cell-cat]')) { e.preventDefault(); e.target.click(); }
   });
 
   // Ander apparaat heeft iets opgeslagen terwijl deze app op de achtergrond stond? Dan nu ophalen.

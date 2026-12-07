@@ -139,8 +139,18 @@ const BankImport = {
         },
       };
     }
-    // ABN AMRO (TXT/TAB): geen kopregel; rekening, munt, datum, beginsaldo, eindsaldo, rentedatum, bedrag, omschrijving
     const first = rows[0] || [];
+    // ASN Bank, RegioBank en SNS (de Volksbank): geen kopregel. Kolommen: boekingsdatum (dd-mm-jjjj),
+    // eigen rekening, tegenrekening, naam tegenpartij, adres, postcode, plaats, valuta, saldo vooraf,
+    // valuta, bedrag, journaaldatum, valutadatum, interne code, globale code, volgnummer,
+    // betalingskenmerk, omschrijving, afschriftnummer
+    if (first.length >= 18 && /^\d{2}-\d{2}-\d{4}$/.test(first[0]) && first[7] === 'EUR' && first[9] === 'EUR') {
+      return {
+        bank: 'ASN / RegioBank / SNS', hasHeader: false,
+        map: { date: 0, amount: 10, sign: -1, counterparty: 3, counterIban: 2, description: [17, 16] },
+      };
+    }
+    // ABN AMRO (TXT/TAB): geen kopregel; rekening, munt, datum, beginsaldo, eindsaldo, rentedatum, bedrag, omschrijving
     if (first.length >= 8 && /^\d{8}$/.test(first[2]) && /^[A-Z]{3}$/.test(first[1])) {
       return {
         bank: 'ABN AMRO', hasHeader: false,
@@ -172,7 +182,9 @@ const BankImport = {
         if (['af', 'debet', 'debit', 'd'].includes(sign)) amount = -Math.abs(amount);
         if (['bij', 'credit', 'c'].includes(sign)) amount = Math.abs(amount);
       }
-      const description = map.description.map(cell).filter(Boolean).join(' ').replace(/\s{2,}/g, ' ').trim();
+      // De Volksbank zet de omschrijving tussen enkele aanhalingstekens: 'Boodschappen'
+      const description = map.description.map(cell).map(v => v.replace(/^'(.*)'$/s, '$1')).filter(Boolean)
+        .join(' ').replace(/\s{2,}/g, ' ').trim();
       let counterparty = cell(map.counterparty);
       let counterIban = cell(map.counterIban);
       if (!counterparty) {

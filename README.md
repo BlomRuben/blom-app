@@ -12,7 +12,7 @@ De app draait als Docker-container op een Unraid-server.
 |---|---|
 | **Portaal** | Inloggen, een tegel per app, **Koppelingen**, **Je account** (wachtwoord wijzigen) en voor een admin **Gebruikers**. |
 | **🍷 Wijnkelder** | Flessen, rekken, kaart, wensenlijst en automatisch aanvullen via Claude. |
-| **💶 Financiën** | Rekeningen, transacties, import van bankafschriften, categorieën, budgetten en regels. |
+| **💶 Financiën** | Jaaroverzicht en planning, meerjarenoverzicht met vermogensprognose en doelen, loonstroken, transacties, import van bankafschriften, budgetten en regels. |
 
 Bovenin elke app staat de weg terug naar het portaal, een keuzelijst om naar een andere app te
 gaan, je naam en **Uitloggen**.
@@ -58,19 +58,55 @@ anders dan een Claude-abonnement: de API rekent per gebruik af. Standaardmodel: 
   - Nieuw ingevulde velden worden geel, vervangen velden oranje (muis erop toont de oude waarde).
 
 ### Financiën
-- **Overzicht** per maand: saldo, inkomsten, uitgaven, wat er over is, aantal transacties zonder
-  categorie, uitgaven per categorie, grootste uitgaven, saldo per rekening en een tabel per maand.
+- **Overzicht** per maand: vermogen, inkomsten, uitgaven (vast en extra), gespaard en belegd, wat er
+  over blijft, transacties zonder categorie, uitgaven per categorie, grootste uitgaven, stand per
+  rekening en een tabel per maand.
+- **Jaar**: zoals een jaarblad in Excel. Per categorie (in groepen zoals Fundamenteel, Sport, Fun)
+  per maand, met inkomsten, vaste lasten, extra uitgaven, sparen en beleggen, wat er over blijft en
+  het vermogen aan het einde van elke maand. Boven elke maand staat de bron: **bank** (geïmporteerde
+  transacties), **excel** (handmatig ingevuld) of **plan**. Komende maanden tonen de planning (schuin).
+  Klik op een bedrag om de transacties te zien of het bedrag of de planning aan te passen.
+  Met **Planning bewerken** vul je per categorie per maand in wat je verwacht; een jaar zonder eigen
+  planning neemt die van het jaar ervoor over.
+- **Meerjaren**: per jaar inkomsten, uitgaven, gespaard en belegd, over houden, spaarquote, vermogen
+  aan het einde van het jaar en voortgang van je doel, met grafieken (vermogen per maand met
+  prognose, inkomsten en uitgaven per jaar, over houden per jaar). Bovenaan je doelen, met de maand
+  waarin je ze naar verwachting haalt.
 - **Transacties**: zoeken en filteren op maand, rekening en categorie; de categorie kies je direct
   in de tabel. Klik op een transactie om hem te bewerken. Met **Onthoud dit** komt de naam
   voortaan vanzelf in die categorie (er wordt een regel gemaakt).
-- **Budget**: per categorie met budget hoeveel je deze maand hebt uitgegeven en nog over hebt;
-  over budget staat er met ⚠ en tekst bij.
-- **Importeren**: CSV (of TXT) uit je internetbankieren. **ING, Rabobank, ABN AMRO en bunq**
-  worden herkend; bij andere banken kies je zelf welke kolom wat is. Je ziet eerst een voorbeeld.
-  Transacties die er al in staan, worden overgeslagen; regels delen nieuwe transacties meteen in.
-- **Instellingen**: rekeningen (met beginsaldo), regels ("bevat … → categorie"), categorieën
-  (uitgaven, inkomsten of eigen overboeking) met budget per maand, back-up, voorbeelddata en alles wissen.
-- Eigen overboekingen en sparen tellen niet mee als inkomsten of uitgaven.
+- **Budget**: per categorie wat je deze maand hebt uitgegeven tegenover de planning (of een vast
+  budget); over budget staat er met ⚠ en tekst bij.
+- **Loonstroken**: per maand bruto loon, vergoedingen, vakantiegeld, loonheffing, pensioen,
+  bijtelling en netto, met een ✓ als het netto overeenkomt met wat er binnenkwam.
+- **Importeren**: CSV (of TXT) uit je internetbankieren. **ING, Rabobank, ABN AMRO, ASN, RegioBank,
+  SNS en bunq** worden herkend; bij andere banken kies je zelf welke kolom wat is. Je ziet eerst een
+  voorbeeld. Transacties die er al in staan, worden overgeslagen; regels delen nieuwe transacties meteen in.
+- **Instellingen**: rekeningen (soort, verwacht rendement, standen per maand, welke rekening krijgt
+  wat er over blijft), regels ("bevat … → categorie"), doelen, categorieën (uitgaven, inkomsten of
+  eigen overboeking; groep; vast of extra; naar welke rekening), back-up, voorbeelddata en alles wissen.
+
+Hoe er gerekend wordt:
+- Een maand met banktransacties telt alleen die transacties. Een maand zonder transacties gebruikt
+  de handmatige bedragen (bijv. uit je oude Excel). Zo telt niets dubbel.
+- **Over houden** = inkomsten − uitgaven − sparen en beleggen (zoals in de Excel). De **spaarquote**
+  = (inkomsten − uitgaven) / inkomsten, dus sparen en beleggen tellen als gespaard.
+- **Vermogen** per rekening per maand: een ingevoerde stand, anders het saldo uit de banktransacties,
+  anders berekend: vorige stand × verwacht rendement + wat erbij komt (overboekingen naar die
+  rekening, en voor de rekening die het overschot krijgt ook wat er over blijft).
+
+### Je oude Excel inlezen
+`tools/excel_naar_financien.py` zet een Excel met tabbladen FIN-JJJJ en CFG-Doelen om naar de
+gegevens van Financiën (jaren tot en met nu als werkelijke bedragen, latere jaren als planning,
+loonstroken, standen, rendement en doel) en vergelijkt daarna de maandtotalen met de Excel:
+
+```
+pip install openpyxl
+python tools/excel_naar_financien.py Financien.xlsx      # schrijft data/financien-uit-excel.json
+```
+
+Zet het bestand terug met **Instellingen → Back-up terugzetten** (dat vervangt de financiële gegevens).
+Excel-bestanden en CSV's staan in `.gitignore`: ze komen nooit op GitHub.
 
 ## Twee manieren om een app te gebruiken
 
@@ -97,7 +133,12 @@ gedeeld/blom.css          Gedeelde opmaak (knoppen, kaarten, tabellen, vensters,
 gedeeld/blom.js           Gedeeld: API-aanroepen, login-controle, kopbalk, ModuleStore
 portaal/                  Startscherm, inloggen, koppelingen, account, gebruikers
 modules/wijnkelder/       module.py (foto's, direct aanvullen), index.html, css/, js/, img/
-modules/financien/        module.py, index.html, css/, js/bankimport.js (bankbestanden), js/financien.js
+modules/financien/        module.py, index.html, css/ en js/:
+                            financien.js (schermen), model.js (rekenhart: maanden, planning, prognose),
+                            jaar.js (Jaar en Loonstroken), dashboard.js (Meerjaren, grafieken),
+                            bankimport.js (bankbestanden inlezen)
+tools/                    excel_naar_financien.py: je oude Excel omzetten
+tests/                    bankimport.test.js (node tests/bankimport.test.js)
 requirements.txt          Python-pakketten (alleen anthropic)
 Dockerfile                Container-image op basis van python:3.12-slim
 .github/workflows/        Bouwt de container: bij main ook publiceren, bij dev alleen controleren

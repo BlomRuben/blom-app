@@ -59,3 +59,71 @@
   .budget-row { grid-template-columns: 1fr; gap: 0.3rem; }
   .budget-nums { text-align: left; }
 }
+
+/* ---------- Jaar ---------- */
+
+.year-wrap { max-height: 75vh; overflow: auto; }
+.year-table { font-size: 0.85rem; }
+.year-table th, .year-table td { padding: 0.35rem 0.5rem; white-space: nowrap; }
+.year-table thead th { position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.year-table .cat-col { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 12rem; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+.year-table thead .cat-col { z-index: 3; }
+.year-table tbody tr:hover .cat-col { background: var(--bg); }
+.year-table tr.section th { background: var(--accent-soft); color: var(--accent); text-transform: none; font-size: 0.85rem; letter-spacing: 0; text-align: left; }
+.year-table tr.group td { font-weight: 600; color: var(--muted); padding-top: 0.6rem; background: var(--surface); }
+.year-table tr.totals td { font-weight: 600; background: var(--bg); }
+.year-table tr.totals.strong td { border-top: 2px solid var(--border); }
+.year-table td.total { font-weight: 600; }
+.year-table td.cell { cursor: pointer; }
+.year-table td.cell:hover, .year-table td.cell:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.year-table td.planned { color: var(--muted); font-style: italic; }
+.year-table tr.uncat .cat-col { color: #b45309; }
+.src { display: block; font-size: 0.65rem; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.src-bank { color: var(--accent); }
+.src-excel { color: #6b5b95; }
+.src-plan { color: var(--muted); font-style: italic; }
+
+.plan-mode .plan-input { width: 5.5rem; padding: 0.2rem 0.35rem; font-size: 0.82rem; text-align: right; }
+.fill-btn { margin-left: 0.4rem; padding: 0 0.4rem; font-size: 0.8rem; line-height: 1.4; }
+
+.inline-label { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: var(--muted); }
+.inline-label select { width: auto; }
+.inline-small { display: inline; font-size: 0.8rem; margin-left: 0.4rem; }
+
+/* ---------- Meerjaren ---------- */
+
+.multi-table tr.planned td { color: var(--muted); font-style: italic; }
+.multi-table tr.planned td .badge { font-style: normal; }
+.goals { margin-bottom: 1rem; }
+.goal .budget-track { margin: 0.25rem 0 0.5rem; }
+.goal p { margin: 0; }
+.chart-card { margin-top: 1rem; }
+.chart-pair { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); }
+.chart-pair .chart .axis, .chart-pair .chart .value { font-size: 13px; }
+.chart .goal-label { font-weight: 600; }
+.chart { width: 100%; height: auto; display: block; }
+.chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart .tick { stroke: var(--muted); }
+.chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .value { fill: var(--text); font-size: 11px; font-weight: 600; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
+.chart .line.projected { stroke-dasharray: 6 5; }
+.chart .goal-line { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.chart .hit { fill: transparent; }
+.chart .hit:hover { fill: rgba(0, 0, 0, 0.04); }
+.chart .bar-over { fill: var(--accent); }
+.legend-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0.25rem 0 0.5rem; }
+.key { display: inline-block; width: 0.9rem; height: 0.9rem; border-radius: 3px; vertical-align: middle; }
+.key-solid { height: 3px; background: var(--accent); border-radius: 2px; }
+.key-dashed { height: 0; border-top: 3px dashed var(--accent); border-radius: 0; }
+.key-goal { height: 0; border-top: 2px dotted var(--muted); border-radius: 0; }
+
+/* ---------- Rekeningen: standen ---------- */
+
+.snapshots { border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 1rem 0 0; }
+.snapshots legend { font-size: 0.85rem; color: var(--muted); padding: 0 0.25rem; }
+.snapshot-add { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.snapshot-add input { width: auto; flex: 1 1 8rem; }
+.snapshot-items { max-height: 12rem; overflow-y: auto; margin-top: 0.5rem; }
+.link-button { border: none; background: none; color: var(--muted); padding: 0 0.3rem; }
+.link-button:hover { color: var(--danger); }

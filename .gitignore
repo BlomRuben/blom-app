@@ -1,3 +1,8 @@
 # Gegevens van de lokale testserver: horen niet in git
 data/
 __pycache__/
+
+# Eigen spreadsheets en exports (financiële gegevens): nooit in git
+*.xlsx
+*.xls
+*.csv

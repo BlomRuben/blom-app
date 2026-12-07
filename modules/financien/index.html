@@ -13,8 +13,11 @@
     <div id="blom-head" class="topbar-head" data-title="Financiën" data-icon="💶"></div>
     <nav class="tabs">
       <button data-tab="overzicht" class="active">Overzicht</button>
+      <button data-tab="jaar">Jaar</button>
+      <button data-tab="meerjaren">Meerjaren</button>
       <button data-tab="transacties">Transacties</button>
       <button data-tab="budget">Budget</button>
+      <button data-tab="loonstroken">Loonstroken</button>
       <button data-tab="importeren">Importeren</button>
       <button data-tab="instellingen">Instellingen</button>
     </nav>
@@ -25,6 +28,24 @@
 
     <!-- Overzicht: wordt door financien.js gevuld -->
     <section id="tab-overzicht" class="tab active"><p class="muted">Laden…</p></section>
+
+    <!-- Jaar: per categorie per maand (jaar.js) -->
+    <section id="tab-jaar" class="tab">
+      <div class="toolbar">
+        <h2>Jaar</h2>
+        <select id="year-select" aria-label="Jaar"></select>
+        <label class="check"><input type="checkbox" id="year-show-empty"> Lege regels tonen</label>
+        <span class="spacer"></span>
+        <button id="year-copy-plan" data-action="copy-plan" hidden>Planning van vorig jaar overnemen</button>
+        <button id="year-mode" data-action="toggle-plan">Planning bewerken</button>
+      </div>
+      <div id="year-view"></div>
+    </section>
+
+    <!-- Meerjaren: dashboard (dashboard.js) -->
+    <section id="tab-meerjaren" class="tab">
+      <div id="multi-view"></div>
+    </section>
 
     <!-- Transacties -->
     <section id="tab-transacties" class="tab">
@@ -49,12 +70,23 @@
       <div id="budget-view"></div>
     </section>
 
+    <!-- Loonstroken (jaar.js) -->
+    <section id="tab-loonstroken" class="tab">
+      <div class="toolbar">
+        <h2>Loonstroken</h2>
+        <select id="payslip-year" aria-label="Jaar"></select>
+        <span class="spacer"></span>
+        <label class="inline-label">Salaris komt binnen als<select id="payslip-salary-cat" aria-label="Categorie van je salaris"></select></label>
+      </div>
+      <div id="payslip-view"></div>
+    </section>
+
     <!-- Importeren -->
     <section id="tab-importeren" class="tab">
       <div class="card import-card">
         <h3>Bankafschrift importeren</h3>
         <p class="muted small">Download in je internetbankieren de transacties als CSV-bestand (of bij ABN AMRO als TXT)
-          en kies dat bestand hier. ING, Rabobank, ABN AMRO en bunq worden herkend; bij andere banken kies je zelf welke
+          en kies dat bestand hier. ING, Rabobank, ABN AMRO, ASN, RegioBank, SNS en bunq worden herkend; bij andere banken kies je zelf welke
           kolom wat is. Transacties die er al in staan, worden overgeslagen.</p>
         <div class="form-grid">
           <label>Naar rekening<select id="import-account"></select></label>
@@ -78,6 +110,12 @@
             dan krijgt de transactie die categorie. De eerste regel die past, wint.</p>
           <div id="rule-list"></div>
           <div class="row"><button data-action="apply-rules">Regels toepassen op transacties zonder categorie</button></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 class="grow">Doelen</h3><button data-action="add-goal">+ Doel</button></div>
+          <p class="muted small">Bijvoorbeeld eigen geld voor een huis. Onder Meerjaren zie je de voortgang en wanneer je het
+            naar verwachting haalt.</p>
+          <div id="goal-list"></div>
         </div>
         <div class="card">
           <h3>Back-up</h3>
@@ -133,7 +171,28 @@
         <label>IBAN<input name="iban" placeholder="NL00 BANK 0123 4567 89"></label>
         <label>Beginsaldo (€)<input name="startBalance" type="number" step="0.01">
           <span class="hint">Het saldo vóór de eerste transactie in de app.</span></label>
+        <label>Soort
+          <select name="type">
+            <option value="betaal">Betaalrekening</option>
+            <option value="spaar">Spaarrekening</option>
+            <option value="belegging">Beleggingen</option>
+            <option value="crypto">Crypto</option>
+          </select>
+        </label>
+        <label>Verwacht rendement (% per jaar)<input name="annualReturn" type="number" step="0.01" placeholder="bijv. 1,8 of 5">
+          <span class="hint">Voor de prognose van je vermogen: rente of verwacht beleggingsrendement.</span></label>
+        <label class="check span2"><input type="checkbox" name="receivesSurplus"> Wat er elke maand over blijft, komt op deze rekening (voor de prognose)</label>
       </div>
+      <fieldset class="snapshots" id="account-snapshots">
+        <legend>Standen (saldo of waarde aan het einde van de maand)</legend>
+        <div class="snapshot-add">
+          <input type="month" id="snapshot-month" aria-label="Maand">
+          <input id="snapshot-value" inputmode="decimal" placeholder="bedrag" aria-label="Stand">
+          <button type="button" id="btn-add-snapshot">Toevoegen</button>
+        </div>
+        <div id="snapshot-list"></div>
+        <p class="hint muted small">Voor maanden zonder stand rekent de app verder vanaf de vorige stand.</p>
+      </fieldset>
       <menu>
         <button type="button" class="danger" id="btn-delete-account">Verwijderen</button>
         <span class="spacer"></span>
@@ -156,7 +215,13 @@
           </select>
           <span class="hint">Eigen overboekingen tellen niet mee als inkomsten of uitgaven.</span>
         </label>
-        <label>Budget per maand (€)<input name="budget" type="number" min="0" step="1" placeholder="leeg = geen budget"></label>
+        <label>Groep<input name="group" list="dl-groups" placeholder="bijv. Fundamenteel, Sport, Fun"></label>
+        <label class="check span2" id="category-fixed-label"><input type="checkbox" name="fixed"> Vaste last (anders telt hij als extra uitgave)</label>
+        <label class="span2" id="category-account-label">Naar rekening
+          <select name="accountId"></select>
+          <span class="hint">Bijv. Trading 212 voor “Beleggen”: dan groeit die rekening in de prognose mee.</span></label>
+        <label>Budget per maand (€)<input name="budget" type="number" min="0" step="1" placeholder="leeg = geen budget">
+          <span class="hint">Alleen gebruikt als er voor deze categorie geen planning is (tabblad Jaar).</span></label>
       </div>
       <menu>
         <button type="button" class="danger" id="btn-delete-category">Verwijderen</button>
@@ -183,8 +248,64 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-cell">
+    <h2 id="cell-title">Bedrag</h2>
+    <div id="cell-body"></div>
+    <p class="hint muted small" id="cell-sign-hint"></p>
+    <menu>
+      <span class="spacer"></span>
+      <button type="button" data-close>Sluiten</button>
+      <button type="button" class="primary" id="cell-save">Opslaan</button>
+    </menu>
+  </dialog>
+
+  <dialog id="dlg-payslip">
+    <form id="form-payslip">
+      <h2 id="payslip-title">Loonstrook</h2>
+      <div class="form-grid">
+        <label>Bruto loon (€)<input name="gross" type="number" step="0.01"></label>
+        <label>Vergoedingen (€)<input name="allowances" type="number" step="0.01" placeholder="reis, thuiswerk, overuren"></label>
+        <label>Vakantiegeld (€)<input name="holidayPay" type="number" step="0.01"></label>
+        <label>Loonheffing (€)<input name="tax" type="number" step="0.01"></label>
+        <label>Pensioen (€)<input name="pension" type="number" step="0.01"></label>
+        <label>Bijtelling auto van de zaak (€)<input name="carBenefit" type="number" step="0.01">
+          <span class="hint">Ter informatie: telt mee in de loonheffing, niet in het netto.</span></label>
+        <label class="span2">Netto uitbetaald (€)<input name="net" type="number" step="0.01">
+          <span class="hint" id="payslip-suggestion"></span></label>
+      </div>
+      <menu>
+        <button type="button" class="danger" id="btn-delete-payslip">Verwijderen</button>
+        <span class="spacer"></span>
+        <button type="button" data-close>Annuleren</button>
+        <button type="submit" class="primary">Opslaan</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-goal">
+    <form id="form-goal">
+      <h2 id="goal-form-title">Doel</h2>
+      <div class="form-grid">
+        <label class="span2">Naam *<input name="name" required placeholder="bijv. Eigen geld huis"></label>
+        <label>Bedrag (€) *<input name="amount" type="number" min="1" step="1" required></label>
+      </div>
+      <p class="hint muted small">De voortgang is je totale vermogen (alle rekeningen samen) ten opzichte van dit bedrag.</p>
+      <menu>
+        <button type="button" class="danger" id="btn-delete-goal">Verwijderen</button>
+        <span class="spacer"></span>
+        <button type="button" data-close>Annuleren</button>
+        <button type="submit" class="primary">Opslaan</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <datalist id="dl-groups"></datalist>
+
   <script src="../../gedeeld/blom.js"></script>
   <script src="js/bankimport.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/jaar.js"></script>
+  <script src="js/dashboard.js"></script>
   <script src="js/financien.js"></script>
 </body>
 </html>

@@ -268,6 +268,8 @@ dialog menu { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; margin: 1
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem 1rem; }
 .form-grid label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
 .form-grid .span2 { grid-column: span 2; }
+/* Een vinkje met tekst erachter, ook binnen een formulier */
+.form-grid label.check { flex-direction: row; align-items: center; color: var(--text); font-size: 0.9rem; white-space: normal; }
 .form-grid .hint { font-size: 0.78rem; }
 .form-grid fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0; }
 .form-grid legend { font-size: 0.85rem; color: var(--muted); padding: 0 0.25rem; }
